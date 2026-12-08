@@ -22,9 +22,11 @@
 
 ```text
 page-expand-scroll-all/
-├── manifest.json       # Manifest V3 設定（activeTab, scripting, contextMenus）
-├── background.js       # Service Worker（アイコンクリック・右クリックメニュー・バッジ制御）
+├── manifest.json       # Manifest V3 設定（activeTab, scripting, contextMenus, storage）
+├── background.js       # Service Worker（アイコンクリック・右クリックメニュー・設定読込・バッジ制御）
 ├── content.js          # ページ注入スクリプト（展開・高速スクロール・状態保存＆復元・トースト）
+├── options.html        # 設定画面 UI（最大スクロール時間 5秒〜180秒）
+├── options.js          # 設定画面ロジック（chrome.storage.local 連携）
 ├── icons/
 │   ├── icon16.png
 │   ├── icon48.png
@@ -43,6 +45,7 @@ page-expand-scroll-all/
 - `chrome.runtime.onInstalled` でアイコンの右クリックメニュー（`contexts: ['action']`）に以下を登録します：
   - **全展開＆スクロールを実行**
   - **元の状態に戻す（折りたたむ）**
+  - **設定（スクロール時間：5秒〜3分）**（`options.html` を開きます）
 
 ### 2. 全展開＆遅延読み込みフロー（`content.js`）
 
@@ -58,9 +61,9 @@ page-expand-scroll-all/
 3. **ステップ 2：最下部までの高速ステップスクロール**
    - ビューポート高さの 80%（`window.innerHeight * 0.8`、最低 200px）ずつ、約 `180ms` 間隔で `behavior: 'instant'` スクロールを行います。
    - 最下部に到達した際に `document.documentElement.scrollHeight` が増えていれば（Lazy Load によるコンテンツ追加）、増えなくなるまで継続します。
-   - **無限スクロール対策（安全上限）**：
-     - 最大スクロール回数：**35 回**
-     - 最大実行時間：**15 秒（15,000ms）**
+   - **無限スクロール対策（安全上限／設定可能）**：
+     - 最大実行時間：**5 秒〜180 秒（最大 3 分）** の範囲で設定可能（標準：15 秒）。アイコン右クリック →「設定」または拡張機能の詳細画面からスライダー／プリセットで変更できます。
+     - 最大スクロール回数：設定時間に応じて自動スケーリング（`Math.ceil(最大実行時間 / 180ms) + 100`、最低 35 回）
      - ユーザーによる `Escape` キー押下で即座にループを終了します。
 4. **ステップ 3：再展開＆先頭復帰**
    - スクロールによって新たに遅延読み込みされた領域に対してもステップ 1 の展開処理をもう一度実行し、最後に `window.scrollTo({ top: 0, behavior: 'instant' })` でページ先頭へ戻ります。

@@ -1,15 +1,18 @@
 (async () => {
   const RUN_FLAG = '__pageExpandScrollAllRunning';
   const STATE_KEY = '__pageExpandScrollAllState';
-  const MODE_KEY = '__pageExpandScrollAllMode';
+  const CONFIG_KEY = '__pageExpandScrollAllConfig';
 
   if (window[RUN_FLAG]) {
     return;
   }
   window[RUN_FLAG] = true;
 
-  const requestedMode = window[MODE_KEY] || 'toggle';
-  delete window[MODE_KEY];
+  const config = window[CONFIG_KEY] || {};
+  delete window[CONFIG_KEY];
+
+  const requestedMode = config.mode || 'toggle';
+  const maxScrollSeconds = Math.min(180, Math.max(5, Number(config.maxScrollSeconds) || 15));
 
   const EXPAND_KEYWORDS = [
     '続きを読む',
@@ -57,9 +60,9 @@
     'Close'
   ];
 
-  const MAX_SCROLL_STEPS = 35;
-  const MAX_SCROLL_DURATION_MS = 15000;
   const SCROLL_INTERVAL_MS = 180;
+  const MAX_SCROLL_DURATION_MS = maxScrollSeconds * 1000;
+  const MAX_SCROLL_STEPS = Math.max(35, Math.ceil(MAX_SCROLL_DURATION_MS / SCROLL_INTERVAL_MS) + 100);
   const TOAST_ID = '__page-expand-scroll-all-toast';
 
   let aborted = false;
@@ -265,14 +268,14 @@
           stagnatedAtBottom = 0;
           continue;
         }
-        await sleep(250);
+        await sleep(300);
         if (aborted) break;
 
         if (docEl.scrollHeight > afterScrollHeight) {
           stagnatedAtBottom = 0;
         } else {
           stagnatedAtBottom += 1;
-          if (stagnatedAtBottom >= 1) {
+          if (stagnatedAtBottom >= 2) {
             break;
           }
         }
@@ -352,7 +355,7 @@
       clickedToggles: []
     };
 
-    const toast = createToast('全展開・読み込み中...（Escキーで中断）');
+    const toast = createToast(`全展開・読み込み中...（最大${maxScrollSeconds}秒 / Escキーで中断）`);
 
     // Step 1: Initial expansion
     expandAllCollapsibles(clickedElements, state);

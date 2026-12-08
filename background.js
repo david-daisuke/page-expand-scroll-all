@@ -1,5 +1,14 @@
 const BADGE_CLEAR_DELAY_MS = 2000;
+const DEFAULT_MAX_SCROLL_SECONDS = 15;
+const MIN_SCROLL_SECONDS = 5;
+const MAX_SCROLL_SECONDS = 180;
 const clearTimers = new Map();
+
+function clampScrollSeconds(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return DEFAULT_MAX_SCROLL_SECONDS;
+  return Math.min(MAX_SCROLL_SECONDS, Math.max(MIN_SCROLL_SECONDS, Math.round(num)));
+}
 
 /**
  * Set badge text and colors for a specific tab, optionally clearing after a delay.
@@ -35,16 +44,27 @@ async function setBadge(tabId, text, backgroundColor, autoClearMs = 0) {
   }
 }
 
+async function getConfiguredScrollSeconds() {
+  try {
+    const data = await chrome.storage.local.get({ maxScrollSeconds: DEFAULT_MAX_SCROLL_SECONDS });
+    return clampScrollSeconds(data.maxScrollSeconds);
+  } catch {
+    return DEFAULT_MAX_SCROLL_SECONDS;
+  }
+}
+
 async function runOnTab(tabId, mode = 'toggle') {
   await setBadge(tabId, 'RUN', '#2563EB');
 
   try {
+    const maxScrollSeconds = await getConfiguredScrollSeconds();
+
     await chrome.scripting.executeScript({
       target: { tabId },
-      func: (requestedMode) => {
-        window.__pageExpandScrollAllMode = requestedMode;
+      func: (config) => {
+        window.__pageExpandScrollAllConfig = config;
       },
-      args: [mode]
+      args: [{ mode, maxScrollSeconds }]
     });
 
     await chrome.scripting.executeScript({
@@ -69,6 +89,11 @@ chrome.runtime.onInstalled.addListener(() => {
       title: '元の状態に戻す（折りたたむ）',
       contexts: ['action']
     });
+    chrome.contextMenus.create({
+      id: 'open-options',
+      title: '設定（スクロール時間：5秒〜3分）',
+      contexts: ['action']
+    });
   });
 });
 
@@ -80,6 +105,11 @@ chrome.action.onClicked.addListener(async (tab) => {
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === 'open-options') {
+    chrome.runtime.openOptionsPage();
+    return;
+  }
+
   if (!tab || typeof tab.id !== 'number') {
     return;
   }
