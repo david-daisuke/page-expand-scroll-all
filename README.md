@@ -54,9 +54,11 @@ page-expand-scroll-all/
 1. **実行前状態の記録**
    - 実行開始時の `window.scrollX` / `window.scrollY`、拡張機能が新規に開いた `<details>` 要素、クリックしたトグル要素（および元々の `aria-expanded="false"` 有無）を記録します。
 2. **スマート展開＆確認ループ（`smartExpandAndScroll`）**
-   - **開始時の一斉展開**：閉じている `<details>` を `open = true` にし、`aria-expanded="false"` や展開キーワード（`続きを読む`, `もっと見る`, `さらに表示`, `さらに読み込む`, `View more`, `Load more`, `Show more` 等）に一致するボタンをクリックし、コンテンツが増えるか待機して確認します（`waitForContentGrowth`）。
-   - **スクロール中の逐次検出**：ビューポート高さの 80%（最低 200px）ずつ・約 `180ms` 間隔でスクロールしながら、画面内に新しく現れた `View more` / `Load more` / `aria-expanded="false"` ボタンもその都度クリックして追加読み込みを待機します。
-   - **最下部での追加読み込み検証**：最下部に到達したら、クリック可能な `div`/`span` を含むフルスキャンを実行して残りの `View more` 等を押し、`scrollHeight` または本文文字数が増えた場合はさらにスクロールを継続します。また、`IntersectionObserver` ベースの遅延読み込みを再発火させるため、最下部でわずかに上下スクロールしたうえで 2 回（350ms × 2）の増分確認を行ってから完了とします。
+   - **Shadow DOM 貫通探索（`querySelectorAllDeep`）**：Salesforce Lightning（LWC）などで多用される Open Shadow DOM 内部の `<details>`・`[aria-expanded="false"]`・`View More` ボタンも再帰的に検出します。
+   - **内部スクロールコンテナの自動検出（`findBestScrollTarget`）**：`window` ではなく内部のスクロール領域（Salesforce Lightning の `.oneWorkspace`、`.uiScroller`、`.slds-modal__content` など `overflow-y: auto / scroll` のコンテナ）がスクロールする画面でも、アクティブなコンテナを自動判定して `scroll` イベントを発火しながらスクロールします（元に戻す際もそのコンテナのスクロール位置を復元します）。
+   - **開始時の一斉展開**：閉じている `<details>` を `open = true` にし、`aria-expanded="false"` や展開キーワード（`続きを読む`, `もっと見る`, `さらに表示`, `さらに読み込む`, `以前のコメントを表示`, `View more`, `Load more`, `Show more`, `Show earlier` 等）に一致するボタンをクリックし、コンテンツが増えるか待機して確認します（`waitForContentGrowth`）。
+   - **スクロール中の逐次検出**：コンテナ／ビューポート高さの 80%（最低 200px）ずつ・約 `180ms` 間隔でスクロールしながら、画面内に新しく現れた `View more` / `Load more` / `aria-expanded="false"` ボタンもその都度クリックして追加読み込みを待機します。
+   - **最下部での追加読み込み検証**：最下部に到達したら、クリック可能な `div`/`span` を含むフルスキャンを実行して残りの `View more` 等を押し、`scrollHeight` または本文文字数が増えた場合はさらにスクロールを継続します。また、`IntersectionObserver` や Aura `uiScroller` の遅延読み込みを再発火させるため、最下部でわずかに上下スクロールしたうえで 2 回（350ms × 2）の増分確認を行ってから完了とします。
    - **無限スクロール対策（安全上限／設定可能）**：
      - 最大実行時間：**5 秒〜180 秒（最大 3 分）** の範囲で設定可能（標準：15 秒）。アイコン右クリック →「設定」または拡張機能の詳細画面からスライダー／プリセットで変更できます。
      - 最大スクロール回数：設定時間に応じて自動スケーリング（`Math.ceil(最大実行時間 / 180ms) + 100`、最低 35 回）
@@ -70,9 +72,9 @@ page-expand-scroll-all/
 
 - **外部・別ページ遷移リンクの除外（`isNavigatingLink`）**  
   要素自身または祖先 `<a>` タグの `href` が空文字・`#`・`javascript:` 以外（`https://...` や `/...` などの実リンク）の場合は絶対にクリックしません。
-- **危険キーワードの除外（`DANGER_KEYWORDS`）**  
-  テキスト・`aria-label`・`title`・`value` に以下のキーワードを含む要素はクリックしません：  
-  `削除`, `退会`, `解約`, `購入`, `決済`, `送信`, `ログアウト`, `閉じる`, `Delete`, `Remove`, `Logout`, `Buy`, `Submit`, `Close`
+- **危険キーワード・メニュー操作の除外（`DANGER_KEYWORDS` / `aria-haspopup`）**  
+  `aria-haspopup="true"` / `"menu"` のドロップダウンボタンや、テキスト・`aria-label`・`title`・`value` に以下のキーワードを含む要素はクリックしません：  
+  `削除`, `退会`, `解約`, `購入`, `決済`, `送信`, `ログアウト`, `閉じる`, `アクション`, `メニュー`, `Delete`, `Remove`, `Logout`, `Buy`, `Submit`, `Close`, `More actions`, `Show actions`, `Show more actions`
 - **二重クリック防止**  
   1 回の展開サイクル内でクリックした要素を `WeakSet` で管理し、ステップ 1 とステップ 3 の間で同じ要素を重複クリックしないようにしています。
 - **無効化・非表示要素の除外**  

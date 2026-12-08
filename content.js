@@ -21,6 +21,8 @@
     'さらに読み込む',
     'もっと読み込む',
     '続きを読み込む',
+    '以前のコメントを表示',
+    'コメントをさらに表示',
     '全文を表示',
     '詳細を見る',
     'すべて表示',
@@ -30,6 +32,7 @@
     '展開',
     'Show more',
     'Show all',
+    'Show earlier',
     'Read more',
     'Read full',
     'See more',
@@ -64,12 +67,17 @@
     '送信',
     'ログアウト',
     '閉じる',
+    'アクション',
+    'メニュー',
     'Delete',
     'Remove',
     'Logout',
     'Buy',
     'Submit',
-    'Close'
+    'Close',
+    'More actions',
+    'Show actions',
+    'Show more actions'
   ];
 
   const SCROLL_INTERVAL_MS = 180;
@@ -155,6 +163,32 @@
     }
   }
 
+  /**
+   * Traverse document and open Shadow DOMs (essential for Salesforce LWC).
+   */
+  function querySelectorAllDeep(selector, root = document, results = [], visited = new Set()) {
+    if (!root || visited.has(root)) return results;
+    visited.add(root);
+
+    try {
+      const matched = root.querySelectorAll(selector);
+      for (const el of matched) {
+        results.push(el);
+      }
+
+      const allElements = root.querySelectorAll('*');
+      for (const el of allElements) {
+        if (el.shadowRoot) {
+          querySelectorAllDeep(selector, el.shadowRoot, results, visited);
+        }
+      }
+    } catch {
+      // Ignore inaccessible roots
+    }
+
+    return results;
+  }
+
   function getElementLabelText(el) {
     const parts = [
       el.innerText || el.textContent || '',
@@ -194,6 +228,9 @@
   function isSafeToClick(el, clickedElements) {
     if (clickedElements && clickedElements.has(el)) return false;
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+    if (el.getAttribute('aria-haspopup') === 'true' || el.getAttribute('aria-haspopup') === 'menu') {
+      return false;
+    }
     if (isNavigatingLink(el)) return false;
 
     const labelText = getElementLabelText(el);
@@ -238,8 +275,8 @@
   function expandAllCollapsibles(clickedElements, state, includeDivSpan = true) {
     let expandedCount = 0;
 
-    // Open all <details> elements directly and record them for restore
-    const detailsList = document.querySelectorAll('details:not([open])');
+    // Open all <details> elements (including inside Shadow DOM)
+    const detailsList = querySelectorAllDeep('details:not([open])');
     for (const details of detailsList) {
       if (aborted) return expandedCount;
       details.open = true;
@@ -251,7 +288,7 @@
     const selector = includeDivSpan
       ? '[aria-expanded="false"], button, [role="button"], summary, a, div, span'
       : '[aria-expanded="false"], button, [role="button"], summary, a';
-    const candidates = document.querySelectorAll(selector);
+    const candidates = querySelectorAllDeep(selector);
 
     for (const el of candidates) {
       if (aborted) return expandedCount;
@@ -273,11 +310,109 @@
     return expandedCount;
   }
 
-  function getContentSnapshot() {
-    const docEl = document.documentElement;
+  /**
+   * Detect the active scroll container. Salesforce Lightning uses internal scrollable
+   * containers (.oneWorkspace, .uiScroller, .slds-scrollable_y, .slds-modal__content)
+   * rather than scrolling window directly.
+   */
+  function findBestScrollTarget() {
+    const docEl = document.scrollingElement || document.documentElement;
+
+    // 1. If a Salesforce SLDS modal is open and scrollable, prioritize it
+    const modalScrollables = querySelectorAllDeep('.slds-modal__content');
+    for (const modal of modalScrollables) {
+      if (isElementVisible(modal) && modal.scrollHeight > modal.clientHeight + 20) {
+        return modal;
+      }
+    }
+
+    // 2. Check all visible scrollable containers (including Shadow DOM)
+    const allContainers = querySelectorAllDeep('div, section, main, article');
+    let bestEl = null;
+    let bestScore = 0;
+
+    for (const el of allContainers) {
+      if (!el.isConnected) continue;
+      const style = window.getComputedStyle(el);
+      const oy = style.overflowY;
+      if (oy !== 'auto' && oy !== 'scroll' && oy !== 'overlay') continue;
+      if (el.scrollHeight <= el.clientHeight + 20) continue;
+
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 250 || rect.height < 200) continue;
+
+      // Score by visible area + scrollable room
+      const area = rect.width * rect.height;
+      const score = area + (el.scrollHeight - el.clientHeight) * 10;
+      if (score > bestScore) {
+        bestScore = score;
+        bestEl = el;
+      }
+    }
+
+    // Compare against document root scrollability
+    const docScrollable = docEl.scrollHeight > docEl.clientHeight + 20;
+    if (bestEl) {
+      if (!docScrollable) {
+        return bestEl;
+      }
+      const bestRect = bestEl.getBoundingClientRect();
+      // If the inner container covers most of the viewport, prefer it
+      if (bestRect.height >= window.innerHeight * 0.5) {
+        return bestEl;
+      }
+    }
+
+    return docEl;
+  }
+
+  function isWindowScrollTarget(target) {
+    const docEl = document.scrollingElement || document.documentElement;
+    return target === docEl || target === document.documentElement || target === document.body;
+  }
+
+  function getScrollMetrics(target) {
+    if (isWindowScrollTarget(target)) {
+      const docEl = document.scrollingElement || document.documentElement;
+      return {
+        scrollTop: window.scrollY ?? docEl.scrollTop,
+        scrollLeft: window.scrollX ?? docEl.scrollLeft,
+        scrollHeight: docEl.scrollHeight,
+        clientHeight: window.innerHeight || docEl.clientHeight
+      };
+    }
+    return {
+      scrollTop: target.scrollTop,
+      scrollLeft: target.scrollLeft,
+      scrollHeight: target.scrollHeight,
+      clientHeight: target.clientHeight
+    };
+  }
+
+  function scrollTargetBy(target, deltaY) {
+    if (isWindowScrollTarget(target)) {
+      window.scrollBy({ top: deltaY, behavior: 'instant' });
+      return;
+    }
+    target.scrollTop += deltaY;
+    target.dispatchEvent(new Event('scroll', { bubbles: true }));
+  }
+
+  function scrollTargetTo(target, left, top) {
+    if (isWindowScrollTarget(target)) {
+      window.scrollTo({ left, top, behavior: 'instant' });
+      return;
+    }
+    target.scrollLeft = left;
+    target.scrollTop = top;
+    target.dispatchEvent(new Event('scroll', { bubbles: true }));
+  }
+
+  function getContentSnapshot(scrollTarget) {
+    const metrics = getScrollMetrics(scrollTarget);
     const bodyTextLen = document.body ? document.body.innerText.length : 0;
     return {
-      scrollHeight: docEl.scrollHeight,
+      scrollHeight: metrics.scrollHeight,
       textLen: bodyTextLen
     };
   }
@@ -290,7 +425,7 @@
    * After clicking expand / "View more" buttons, wait briefly to see if async content
    * or new DOM nodes appear, and return true if the page grew.
    */
-  async function waitForContentGrowth(beforeSnapshot, maxWaitMs = 1600) {
+  async function waitForContentGrowth(scrollTarget, beforeSnapshot, maxWaitMs = 1600) {
     const start = Date.now();
     let grew = false;
 
@@ -298,10 +433,9 @@
       await sleep(250);
       if (aborted) break;
 
-      const current = getContentSnapshot();
+      const current = getContentSnapshot(scrollTarget);
       if (hasContentGrown(beforeSnapshot, current)) {
         grew = true;
-        // Wait one more brief tick so trailing async items settle
         await sleep(300);
         break;
       }
@@ -314,6 +448,12 @@
     let stepCount = 0;
     let totalExpanded = 0;
 
+    let scrollTarget = findBestScrollTarget();
+    const initMetrics = getScrollMetrics(scrollTarget);
+    state.scrollTarget = scrollTarget;
+    state.initialScrollLeft = initMetrics.scrollLeft;
+    state.initialScrollTop = initMetrics.scrollTop;
+
     const updateToast = (suffix = '') => {
       const countPart = totalExpanded > 0 ? `展開${totalExpanded}件 / ` : '';
       toast.textContent = `全展開・読み込み中...（${countPart}最大${maxScrollSeconds}秒 / Escで中断${suffix}）`;
@@ -322,60 +462,63 @@
     const isTimeUp = () => Date.now() - startTime >= MAX_SCROLL_DURATION_MS;
 
     // Initial full expansion pass
-    const initialSnapshot = getContentSnapshot();
+    const initialSnapshot = getContentSnapshot(scrollTarget);
     const initialClicked = expandAllCollapsibles(clickedElements, state, true);
     if (initialClicked > 0) {
       totalExpanded += initialClicked;
       updateToast();
-      await waitForContentGrowth(initialSnapshot, 1200);
+      await waitForContentGrowth(scrollTarget, initialSnapshot, 1200);
     }
 
     while (!aborted && stepCount < MAX_SCROLL_STEPS && !isTimeUp()) {
-      const docEl = document.documentElement;
-      const beforeScrollHeight = docEl.scrollHeight;
-      const viewportHeight = window.innerHeight || 800;
-      const stepDistance = Math.max(200, Math.floor(viewportHeight * 0.8));
+      if (!scrollTarget.isConnected) {
+        scrollTarget = findBestScrollTarget();
+      }
 
-      window.scrollBy({ top: stepDistance, behavior: 'instant' });
+      const beforeMetrics = getScrollMetrics(scrollTarget);
+      const stepDistance = Math.max(200, Math.floor(beforeMetrics.clientHeight * 0.8));
+
+      scrollTargetBy(scrollTarget, stepDistance);
       stepCount += 1;
 
       await sleep(SCROLL_INTERVAL_MS);
       if (aborted || isTimeUp()) break;
 
       // Lightweight check for newly visible buttons / "View more" during scroll
-      const midSnapshot = getContentSnapshot();
+      const midSnapshot = getContentSnapshot(scrollTarget);
       const midClicked = expandAllCollapsibles(clickedElements, state, false);
       if (midClicked > 0) {
         totalExpanded += midClicked;
         updateToast();
-        await waitForContentGrowth(midSnapshot, 1200);
+        await waitForContentGrowth(scrollTarget, midSnapshot, 1200);
       }
 
-      const afterScrollHeight = docEl.scrollHeight;
-      const atBottom = window.scrollY + viewportHeight >= afterScrollHeight - 2;
+      const afterMetrics = getScrollMetrics(scrollTarget);
+      const atBottom = afterMetrics.scrollTop + afterMetrics.clientHeight >= afterMetrics.scrollHeight - 2;
 
       if (atBottom) {
-        if (afterScrollHeight > beforeScrollHeight) {
+        if (afterMetrics.scrollHeight > beforeMetrics.scrollHeight) {
           continue;
         }
 
         // Full scan at the bottom (including clickable div/span "View more")
-        const bottomSnapshot = getContentSnapshot();
+        const bottomSnapshot = getContentSnapshot(scrollTarget);
         const bottomClicked = expandAllCollapsibles(clickedElements, state, true);
         if (bottomClicked > 0) {
           totalExpanded += bottomClicked;
           updateToast('・追加読み込み確認中');
-          const grew = await waitForContentGrowth(bottomSnapshot, 1800);
+          const grew = await waitForContentGrowth(scrollTarget, bottomSnapshot, 1800);
           if (grew) {
             continue;
           }
         }
 
-        // Nudge scroll slightly to re-trigger IntersectionObserver lazy loaders
-        window.scrollBy({ top: -Math.min(120, Math.floor(viewportHeight * 0.2)), behavior: 'instant' });
+        // Nudge scroll slightly to re-trigger IntersectionObserver / Aura uiScroller
+        const nudge = Math.min(120, Math.floor(afterMetrics.clientHeight * 0.2));
+        scrollTargetBy(scrollTarget, -nudge);
         await sleep(150);
         if (aborted || isTimeUp()) break;
-        window.scrollBy({ top: Math.min(140, Math.floor(viewportHeight * 0.25)), behavior: 'instant' });
+        scrollTargetBy(scrollTarget, nudge + 40);
 
         // Wait and verify twice whether lazy-load or delayed "View more" appeared
         let bottomGrew = false;
@@ -387,12 +530,13 @@
           if (lateClicked > 0) {
             totalExpanded += lateClicked;
             updateToast('・追加読み込み確認中');
-            await waitForContentGrowth(bottomSnapshot, 1600);
+            await waitForContentGrowth(scrollTarget, bottomSnapshot, 1600);
             bottomGrew = true;
             break;
           }
 
-          if (docEl.scrollHeight > afterScrollHeight) {
+          const latestMetrics = getScrollMetrics(scrollTarget);
+          if (latestMetrics.scrollHeight > afterMetrics.scrollHeight) {
             bottomGrew = true;
             break;
           }
@@ -404,7 +548,7 @@
       }
     }
 
-    return totalExpanded;
+    return scrollTarget;
   }
 
   function restorePreviousState(savedState) {
@@ -425,7 +569,6 @@
       const ownText = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
       const hasCollapseText = ownText.length <= 60 && containsKeyword(ownText, COLLAPSE_KEYWORDS);
 
-      // Only click back if it's clearly a collapsible toggle (avoid re-triggering "Load more")
       if ((hadAriaExpandedFalse && isNowAriaExpanded) || isNowAriaExpanded || hasCollapseText) {
         try {
           el.click();
@@ -435,12 +578,12 @@
       }
     }
 
-    // 3. Restore original scroll position
-    window.scrollTo({
-      left: savedState.initialScrollX,
-      top: savedState.initialScrollY,
-      behavior: 'instant'
-    });
+    // 3. Restore original scroll position on the active scroll target
+    const target =
+      savedState.scrollTarget && savedState.scrollTarget.isConnected
+        ? savedState.scrollTarget
+        : findBestScrollTarget();
+    scrollTargetTo(target, savedState.initialScrollLeft || 0, savedState.initialScrollTop || 0);
   }
 
   try {
@@ -471,20 +614,21 @@
     const clickedElements = new WeakSet();
     const state = {
       canRestore: false,
-      initialScrollX: window.scrollX || 0,
-      initialScrollY: window.scrollY || 0,
+      scrollTarget: null,
+      initialScrollLeft: 0,
+      initialScrollTop: 0,
       openedDetails: [],
       clickedToggles: []
     };
 
     const toast = createToast(`全展開・読み込み中...（最大${maxScrollSeconds}秒 / Escで中断）`);
 
-    await smartExpandAndScroll(clickedElements, state, toast);
+    const activeScrollTarget = await smartExpandAndScroll(clickedElements, state, toast);
 
     // Final top-up expansion check & return to top
     if (!aborted) {
       expandAllCollapsibles(clickedElements, state, true);
-      window.scrollTo({ top: 0, behavior: 'instant' });
+      scrollTargetTo(activeScrollTarget, state.initialScrollLeft, 0);
     }
 
     state.canRestore = true;
