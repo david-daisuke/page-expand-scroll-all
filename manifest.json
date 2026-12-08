@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Page Expand & Scroll All",
+  "version": "1.0.0",
+  "description": "ワンクリックでページ内の折りたたみ要素を一斉展開し、最下部まで高速スクロールして遅延読み込みを完了させる拡張機能",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "contextMenus"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Page Expand & Scroll All（クリックで全展開＆読み込み）",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
